@@ -97,8 +97,8 @@ SQL
         }
         $reemplazos[$this->argumentos->tra_ope]=['#campobu#'=>'enc_bu','#sufijovista#'=>'','#otrastablasjoin#'=>''];
         if (preg_match("/^eah/",$this->argumentos->tra_ope)){
-            $reemplazos['ETOI']=['#campobu#'=>'enc_etoi_bux',
-                '#sufijovista#'=>'_etoix',
+            $reemplazos['ETOI']=['#campobu#'=>'enc_etoi_bu',
+                '#sufijovista#'=>'_etoi',
                 '#otrastablasjoin#'=>"\r\n                 inner join encu.pla_ext_hog t on t.pla_enc= i.pla_enc and t.pla_modo=".$this->db->quote('ETOI','dato').' AND t.pla_hog=1'
             ];
         };  
