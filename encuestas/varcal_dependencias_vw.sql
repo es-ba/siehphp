@@ -60,7 +60,7 @@ CREATE OR REPLACE VIEW encu.varcal_dependencias_vw
             extraer_dbx.varcal,
             extraer_dbx.dependencia
            FROM extraer_dbx
-          WHERE extraer_dbx.dependencia !~ '^(sumap|contarc|sumapd|contarc_per|maxip|minip|relacionmax|relacionmin|relacioncontar)$'::text
+          WHERE extraer_dbx.dependencia !~ '^(sumap|contarc|sumapd|contarc_per|maxip|minip|maxipd|minipd|relacionmax|relacionmin|relacioncontar)$'::text
             AND COALESCE(extraer_dbx.dependencia, ''::text) <> ''::text
             AND extraer_dbx.dependencia <> extraer_dbx.varcal  -- saco auto-referencias (variable "dependiendo" de si misma)
         ), agregar_dataorig AS (

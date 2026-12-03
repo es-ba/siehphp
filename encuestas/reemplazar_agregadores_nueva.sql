@@ -20,11 +20,14 @@ DECLARE
   v_lista_select text;
   v_from1 text;
   v_from2 text;
+  v_where text;
 BEGIN
   --RAISE NOTICE 'ENTRO CON %',p_cual;
+  -- cada agregador es @(funcion@expresion)@ o @(funcion@expresion@filtro)@ y ninguna parte tiene '@'.
+  -- no usar '@\(.*?\)@': corta en el primer ')@' y rompe expresiones como 'coalesce(x,0)@ filtro'
   FOR v_cursor IN
     SELECT distinct x[1] as encontrado, fun_fun, fun_abreviado
-      FROM regexp_matches(p_cual,'@\(.*?\)@','g') x 
+      FROM regexp_matches(p_cual,'@\([^@]*@[^@]*(?:@[^@]*)?\)@','g') x
          LEFT JOIN dbx.funciones_automaticas ON x[1]=fun_fun
   LOOP
     --RAISE NOTICE 'ENCUENTRO % / % / %',v_cursor.encontrado,v_cursor.fun_fun,v_cursor.fun_abreviado;
@@ -42,9 +45,13 @@ BEGIN
         else
           v_fun_abreviado:=v_cursor.encontrado;
         end if;
+        -- el nombre de la funcion no puede tener '/': despues de reemplazar_agregadores se aplica
+        -- comun.reemplazar_variables a toda la expresion, que convierte todo '/' en '::numeric/'
+        -- (incluso dentro del nombre entre comillas) y la llamada apuntaria a una funcion inexistente
+        v_fun_abreviado:=replace(v_fun_abreviado,'/',':');
         SELECT * FROM encu.reconocer_agregadores(v_cursor.encontrado) INTO v_funcion, v_expresion, v_filtro;
         --RAISE NOTICE 'RECONOCER: % / % / % / %',v_fun_abreviado,v_funcion, v_expresion, v_filtro;
-        IF coalesce(v_funcion,'') not in ('sumap', 'contarc', 'sumapd', 'contarc_per','maxip','minip', 'relacionmax','relacionmin','relacioncontar') THEN 
+        IF coalesce(v_funcion,'') not in ('sumap', 'contarc', 'sumapd', 'contarc_per','maxip','minip','maxipd','minipd', 'relacionmax','relacionmin','relacioncontar') THEN 
           RAISE 'No se reconoce la funcion agregada %',v_funcion;
         END IF;
         --RAISE notice  'reconocer v_expresion %',v_expresion;      
@@ -65,19 +72,23 @@ BEGIN
         v_from2='INNER JOIN plana_s1_ s1 ON i1.pla_enc=s1.pla_enc AND i1.pla_hog=s1.pla_hog 
                 '||v_join_a1||' 
                 INNER JOIN plana_tem_ t ON i1.pla_enc=t.pla_enc ';
+        v_where='i1.pla_enc=p_enc and i1.pla_hog=p_hog';
         if v_funcion similar to 'suma(pd|p)' then
           v_return_fun=' BIGINT';
           IF v_funcion='sumapd' THEN
               v_return_fun =' numeric';
           END IF;
           v_lista_select= concat('SUM(CASE WHEN ',v_expresion,' >0 THEN ',v_expresion, ' ELSE NULL END)'); 
-        elseif v_funcion in ('maxip','minip') then
-          if v_funcion='maxip' then 
+        elseif v_funcion in ('maxip','minip','maxipd','minipd') then
+          if v_funcion in ('maxip','maxipd') then
               v_fun_m:='MAX';
-          else 
+          else
               v_fun_m:='MIN';
           end if;
           v_return_fun=' INTEGER';
+          IF v_funcion in ('maxipd','minipd') THEN
+              v_return_fun =' numeric';
+          END IF;
           v_lista_select= concat(v_fun_m,'(',v_expresion,')') ;
         elseif v_funcion in ('relacionmax','relacionmin','relacioncontar') then 
           if v_funcion='relacionmax' then 
@@ -99,7 +110,13 @@ BEGIN
           v_fun_m= 'COUNT';
           v_lista_select= concat(v_fun_m,'(',v_expresion,')') ;
           v_from1=' plana_s1_p s1p '||case when v_funcion='contarc_per' then 'LEFT' else 'INNER' end ||' JOIN plana_i1_ i1 ON i1.pla_enc=s1p.pla_enc AND i1.pla_hog=s1p.pla_hog AND i1.pla_mie=s1p.pla_mie';
-        else    
+          -- los joins y el WHERE van por s1p/s1 (no por i1) para que contarc_per cuente
+          -- también a las personas sin fila en plana_i1_ (con el LEFT JOIN, i1.* queda en NULL)
+          v_from2='INNER JOIN plana_s1_ s1 ON s1p.pla_enc=s1.pla_enc AND s1p.pla_hog=s1.pla_hog
+                '||v_join_a1||'
+                INNER JOIN plana_tem_ t ON s1.pla_enc=t.pla_enc ';
+          v_where='s1.pla_enc=p_enc and s1.pla_hog=p_hog';
+        else
           RAISE 'Falta la funcion agregada %',v_funcion;
         end if;
         v_fun_codigo:=$$
@@ -109,7 +126,7 @@ BEGIN
           $SQL$ SELECT $$||v_lista_select||$$
                   FROM $$||v_from1||$$
                       $$||v_from2||$$
-                  WHERE i1.pla_enc=p_enc and i1.pla_hog=p_hog and 
+                  WHERE $$||v_where||$$ and
                       $$||coalesce(v_filtro,'TRUE')||$$ 
                       /* $$||v_cursor.encontrado||$$  */
           $SQL$;
@@ -156,7 +173,13 @@ SELECT 'ERROR EN FUNCION' as que, entrada, esperado, encu.reemplazar_agregadores
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------     
 set search_path=encu,dbo, dbx, comun;
 select encu.reemplazar_agregadores('@(maxip@ioph_neto_imp@cond_activ=1)@(enc,hog)');
-select encu.reemplazar_agregadores('@(minip@ioph_neto_imp@cond_activ=1)@(enc,hog)');  
+select encu.reemplazar_agregadores('@(minip@ioph_neto_imp@cond_activ=1)@(enc,hog)');
+select encu.reemplazar_agregadores('@(maxipd@ioph_neto_imp@cond_activ=1)@(enc,hog)');
+select encu.reemplazar_agregadores('@(minipd@ioph_neto_imp@cond_activ=1)@(enc,hog)');
+-- expresion terminada en ')' pegada al '@' del filtro: debe tomar el agregador completo
+select encu.reemplazar_agregadores('@(maxipd@ coalesce(inglab,0)@ cond_activ=1 and edad>=18)@');
+-- con '/': el nombre de la funcion generada debe quedar con ':' y sobrevivir a reemplazar_variables
+select comun.reemplazar_variables(encu.reemplazar_agregadores('@(maxipd@ ingtot/2 @ cond_activ=1 and edad>=18)@'), 'new.pla_\1');
 select encu.reemplazar_agregadores('@(relacionmax@edad@edad>=0 and edad<=24 and p5=8 and p6_a=p_mie)@');     
 select encu.reemplazar_agregadores('@(relacionmax@edad@p6_a=nmiembro)@');     
 
